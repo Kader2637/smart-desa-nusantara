@@ -1,5 +1,10 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import {
+  canKepalaDesaAccessRoute,
+  hasFullAdminAccess,
+} from "@/lib/role-access";
+import { getRoleNames } from "@/lib/roles";
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
@@ -44,12 +49,11 @@ export async function updateSession(request: NextRequest) {
       .select("roles(name)")
       .eq("user_id", user.id);
 
-    const roleNames = (rolesData || [])
-      .map((r: any) => r.roles?.name)
-      .filter(Boolean);
+    const roleNames = getRoleNames(rolesData);
 
-    const isAdmin =
-      roleNames.includes("super_admin") || roleNames.includes("admin_desa");
+    const hasFullAdmin = hasFullAdminAccess(roleNames);
+    const isKepalaDesa = roleNames.includes("kepala_desa");
+    const isAdmin = hasFullAdmin || isKepalaDesa;
     const isSeller = roleNames.includes("penjual");
 
     // Warga cannot access admin dashboard
@@ -70,6 +74,17 @@ export async function updateSession(request: NextRequest) {
     if (pathname.startsWith("/admin") && !isAdmin) {
       const url = request.nextUrl.clone();
       url.pathname = isSeller ? "/seller" : "/login";
+      return NextResponse.redirect(url);
+    }
+
+    if (
+      pathname.startsWith("/admin") &&
+      isKepalaDesa &&
+      !hasFullAdmin &&
+      !canKepalaDesaAccessRoute(pathname)
+    ) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/admin";
       return NextResponse.redirect(url);
     }
 

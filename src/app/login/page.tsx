@@ -16,6 +16,7 @@ import {
   Mail,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { getRoleNames } from "@/lib/roles";
 import { useUIStore } from "@/store/ui-store";
 
 function LoginFormContent() {
@@ -50,15 +51,22 @@ function LoginFormContent() {
         .select("roles(name)")
         .eq("user_id", data.user.id);
 
-      const roleNames = (rolesData || [])
-        .map((r: any) => r.roles?.name)
-        .filter(Boolean);
+      const roleNames = getRoleNames(rolesData);
 
-      if (
-        roleNames.includes("super_admin") ||
-        roleNames.includes("admin_desa")
+      if (roleNames.includes("super_admin")) {
+        showToast("Berhasil masuk sebagai Super Admin", "success");
+        router.push("/admin");
+        router.refresh();
+      } else if (
+        roleNames.includes("admin_desa") ||
+        roleNames.includes("kepala_desa")
       ) {
-        showToast("Berhasil masuk sebagai Admin Desa", "success");
+        showToast(
+          roleNames.includes("kepala_desa")
+            ? "Berhasil masuk sebagai Kepala Desa"
+            : "Berhasil masuk sebagai Admin Desa",
+          "success"
+        );
         router.push("/admin");
         router.refresh();
       } else if (roleNames.includes("penjual")) {
@@ -86,6 +94,11 @@ function LoginFormContent() {
 
   const fillSeller = () => {
     setEmail("penjual@smartdesanusantara.id");
+    setPassword("Password123!");
+  };
+
+  const fillKepalaDesa = () => {
+    setEmail("kepaladesa@smartdesanusantara.id");
     setPassword("Password123!");
   };
 
@@ -257,18 +270,25 @@ function LoginFormContent() {
             <p className="text-[11px] font-semibold text-[#64748B] mb-2.5">
               Akun Demo Pengujian Cepat:
             </p>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={fillAdmin}
-                className="py-2 px-3 text-xs font-semibold border border-[#E5E7EB] bg-[#F8FAFC] hover:bg-blue-50 hover:border-[#122E53]/30 hover:text-[#122E53] rounded-xl text-[#111827] transition-colors"
+                className="py-2 px-2 text-xs font-semibold border border-[#E5E7EB] bg-[#F8FAFC] hover:bg-blue-50 hover:border-[#122E53]/30 hover:text-[#122E53] rounded-xl text-[#111827] transition-colors"
               >
                 Admin Desa
               </button>
               <button
                 type="button"
+                onClick={fillKepalaDesa}
+                className="py-2 px-2 text-xs font-semibold border border-[#E5E7EB] bg-[#F8FAFC] hover:bg-amber-50 hover:border-amber-300 hover:text-amber-800 rounded-xl text-[#111827] transition-colors"
+              >
+                Kepala Desa
+              </button>
+              <button
+                type="button"
                 onClick={fillSeller}
-                className="py-2 px-3 text-xs font-semibold border border-[#E5E7EB] bg-[#F8FAFC] hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-700 rounded-xl text-[#111827] transition-colors"
+                className="py-2 px-2 text-xs font-semibold border border-[#E5E7EB] bg-[#F8FAFC] hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-700 rounded-xl text-[#111827] transition-colors"
               >
                 Penjual UMKM
               </button>

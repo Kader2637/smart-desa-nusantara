@@ -31,6 +31,11 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import {
+  hasFullAdminAccess,
+  KEPALA_DESA_ADMIN_ROUTES,
+} from "@/lib/role-access";
+import { getRoleNames } from "@/lib/roles";
 import { useUIStore } from "@/store/ui-store";
 import { cn } from "@/lib/utils";
 
@@ -85,8 +90,27 @@ export function DashboardShell({
   } | null>(null);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [globalSearch, setGlobalSearch] = useState("");
-
-  const navItems = roleType === "admin" ? ADMIN_NAV : SELLER_NAV;
+  const [activeRoleLabel, setActiveRoleLabel] = useState(
+    roleType === "admin" ? "Admin Desa" : "Penjual UMKM"
+  );
+  const [userRoleNames, setUserRoleNames] = useState<string[] | null>(null);
+  const isFullAdmin = userRoleNames
+    ? hasFullAdminAccess(userRoleNames)
+    : false;
+  const navItems =
+    roleType === "admin"
+      ? userRoleNames === null
+        ? []
+        : isFullAdmin
+          ? ADMIN_NAV
+          : userRoleNames.includes("kepala_desa")
+            ? ADMIN_NAV.filter((item) =>
+                KEPALA_DESA_ADMIN_ROUTES.some(
+                  (route) => route === item.href
+                )
+              )
+            : []
+      : SELLER_NAV;
 
   useEffect(() => {
     const loadUser = async () => {
@@ -95,7 +119,7 @@ export function DashboardShell({
         data: { user },
       } = await supabase.auth.getUser();
       if (user) {
-        const [profRes, notifRes] = await Promise.all([
+        const [profRes, notifRes, rolesRes] = await Promise.all([
           supabase
             .from("profiles")
             .select("full_name, email")
@@ -107,9 +131,22 @@ export function DashboardShell({
             .eq("user_id", user.id)
             .order("created_at", { ascending: false })
             .limit(5),
+          supabase
+            .from("user_roles")
+            .select("roles(name)")
+            .eq("user_id", user.id),
         ]);
         if (profRes.data) setUserProfile(profRes.data);
         if (notifRes.data) setNotifications(notifRes.data);
+        const roleNames = getRoleNames(rolesRes.data);
+        setUserRoleNames(roleNames);
+        if (roleNames.includes("super_admin")) {
+          setActiveRoleLabel("Super Admin");
+        } else if (roleNames.includes("admin_desa")) {
+          setActiveRoleLabel("Admin Desa");
+        } else if (roleNames.includes("kepala_desa")) {
+          setActiveRoleLabel("Kepala Desa");
+        }
       }
     };
     loadUser();
@@ -158,7 +195,7 @@ export function DashboardShell({
                   Smart Desa
                 </p>
                 <p className="text-[11px] font-medium text-[#64748B] truncate">
-                  {roleType === "admin" ? "Admin Nusantara" : "Portal Penjual"}
+                  {roleType === "admin" ? activeRoleLabel : "Portal Penjual"}
                 </p>
               </div>
             )}
@@ -304,7 +341,7 @@ export function DashboardShell({
                     {userProfile?.full_name || "Pengguna"}
                   </p>
                   <p className="text-[10px] text-[#64748B] mt-0.5 capitalize">
-                    {roleType === "admin" ? "Admin Desa" : "Penjual UMKM"}
+                    {roleType === "admin" ? activeRoleLabel : "Penjual UMKM"}
                   </p>
                 </div>
                 <ChevronDown className="w-3.5 h-3.5 text-[#64748B]" />
