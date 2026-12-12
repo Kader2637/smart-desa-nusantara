@@ -2,10 +2,65 @@
 
 import React, { useEffect, useState } from "react";
 import { DataTable, type ColumnDef } from "@/components/DataTable";
-import { Eye, CheckCircle2, XCircle, Printer, X } from "lucide-react";
+import { Eye, CheckCircle2, XCircle, Printer, X, Loader2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatDateTime } from "@/lib/utils";
 import { useUIStore } from "@/store/ui-store";
+
+const escapeHtml = (value: unknown) =>
+  String(value ?? "-").replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    };
+    return entities[character];
+  });
+
+function getLetterObjectPath(document: {
+  file_path?: string | null;
+  file_url?: string | null;
+}) {
+  if (document.file_path) return document.file_path;
+  if (!document.file_url) throw new Error("Lokasi lampiran tidak tersedia.");
+
+  let url: URL;
+  try {
+    url = new URL(document.file_url);
+  } catch {
+    throw new Error("URL lampiran lama tidak valid.");
+  }
+
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!supabaseUrl || url.origin !== new URL(supabaseUrl).origin) {
+    throw new Error("URL lampiran tidak berasal dari penyimpanan desa.");
+  }
+
+  const marker = "/storage/v1/object/public/letters/";
+  const signedMarker = "/storage/v1/object/sign/letters/";
+  const pathStart = url.pathname.startsWith(marker)
+    ? marker.length
+    : url.pathname.startsWith(signedMarker)
+      ? signedMarker.length
+      : 0;
+  if (!pathStart) throw new Error("Lokasi lampiran lama tidak dikenali.");
+
+  let objectPath: string;
+  try {
+    objectPath = decodeURIComponent(url.pathname.slice(pathStart));
+  } catch {
+    throw new Error("Path lampiran lama tidak valid.");
+  }
+  if (
+    !objectPath ||
+    objectPath.split("/").some((segment) => segment === "." || segment === "..")
+  ) {
+    throw new Error("Path lampiran lama tidak valid.");
+  }
+  return objectPath;
+}
 
 export default function ManajemenSuratPage() {
   const showToast = useUIStore((s) => s.showToast);
@@ -13,6 +68,7 @@ export default function ManajemenSuratPage() {
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<any>(null);
   const [rejectReason, setRejectReason] = useState("");
+  const [openingDocumentId, setOpeningDocumentId] = useState<string | null>(null);
 
   const loadLetters = async () => {
     setLoading(true);
@@ -69,37 +125,110 @@ export default function ManajemenSuratPage() {
     loadLetters();
   };
 
+  const openAttachment = async (document: {
+    id: string;
+    file_path?: string | null;
+    file_url?: string | null;
+  }, letter: { id: string; user_id: string }) => {
+    const attachmentWindow = window.open("about:blank", "_blank");
+    if (!attachmentWindow) {
+      showToast("Izinkan pop-up untuk membuka lampiran.", "error");
+      return;
+    }
+
+    setOpeningDocumentId(document.id);
+    try {
+      const objectPath = getLetterObjectPath(document);
+      const [ownerId, objectName, ...extraSegments] = objectPath.split("/");
+      if (
+        ownerId !== letter.user_id ||
+        !objectName?.startsWith(`${letter.id}.`) ||
+        extraSegments.length > 0
+      ) {
+        throw new Error("Lampiran tidak cocok dengan pengajuan ini.");
+      }
+      const { data, error } = await createClient()
+        .storage.from("letters")
+        .createSignedUrl(objectPath, 120);
+      if (error || !data?.signedUrl) {
+        throw new Error(error?.message || "Gagal membuat tautan lampiran.");
+      }
+      attachmentWindow.location.href = data.signedUrl;
+    } catch (error) {
+      attachmentWindow.close();
+      const message =
+        error instanceof Error ? error.message : "Terjadi kesalahan saat membuka lampiran.";
+      showToast(`Gagal membuka lampiran: ${message}`, "error");
+    } finally {
+      setOpeningDocumentId(null);
+    }
+  };
+
   const generatePdf = (l: any) => {
     const w = window.open("", "_blank");
-    if (!w) return;
+    if (!w) {
+      showToast("Izinkan pop-up untuk mencetak surat.", "error");
+      return;
+    }
+    const date = new Intl.DateTimeFormat("id-ID", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+      timeZone: "Asia/Jakarta",
+    }).format(new Date());
     w.document.write(`
-      <html><head><title>${l.registration_number}</title></head>
-      <body style="font-family: Arial, sans-serif; padding: 40px; max-width: 720px; margin: auto;">
-        <div style="text-align: center; border-bottom: 3px double #000; padding-bottom: 14px; margin-bottom: 24px;">
-          <h2 style="margin:0;">PEMERINTAH KABUPATEN NUSANTARA</h2>
-          <h3 style="margin:4px 0;">KEPALA DESA NUSANTARA</h3>
-          <p style="margin:0; font-size: 12px;">Jl. Raya Balai Desa No. 01, Desa Nusantara</p>
-        </div>
-        <h3 style="text-align: center; text-decoration: underline; margin-bottom: 4px;">
-          ${l.letter_categories?.name?.toUpperCase() || "SURAT KETERANGAN"}
-        </h3>
-        <p style="text-align: center; font-size: 13px; margin-top: 0;">
-          Nomor: ${l.letter_number || l.registration_number}
-        </p>
-        <p style="margin-top: 24px;">Yang bertanda tangan di bawah ini Kepala Desa Nusantara menerangkan bahwa:</p>
-        <table style="margin: 16px 0; font-size: 14px; line-height: 1.8;">
-          <tr><td style="width: 150px;">Nama Lengkap</td><td>: <b>${l.applicant_name}</b></td></tr>
-          <tr><td>NIK</td><td>: ${l.applicant_nik}</td></tr>
-          <tr><td>Alamat</td><td>: ${l.applicant_address || "-"}</td></tr>
-          <tr><td>Keperluan</td><td>: ${l.purpose}</td></tr>
-        </table>
-        <p>Demikian surat keterangan ini dibuat dengan sebenarnya untuk dapat dipergunakan sebagaimana mestinya.</p>
-        <div style="margin-top: 48px; text-align: right;">
-          <p>Desa Nusantara, ${new Date().toLocaleDateString("id-ID")}</p>
-          <p style="margin-top: 60px; font-weight: bold;">H. Ahmad Suryadi, S.Sos</p>
-        </div>
-        <script>window.print();</script>
-      </body></html>
+      <!doctype html>
+      <html lang="id">
+        <head>
+          <meta charset="utf-8">
+          <title>DEMO - ${escapeHtml(l.registration_number)}</title>
+          <style>
+            @page { size: A4; margin: 22mm 24mm 22mm; }
+            * { box-sizing: border-box; }
+            body { color: #111; font: 12pt/1.65 "Times New Roman", serif; margin: 0; }
+            .demo { border: 2px solid #9a3412; color: #9a3412; font: bold 10pt/1.4 Arial, sans-serif; letter-spacing: .08em; padding: 8px; text-align: center; }
+            .letterhead { border-bottom: 4px double #111; margin: 12px 0 24px; padding: 0 0 12px; text-align: center; }
+            .letterhead h1 { font: bold 15pt/1.3 Arial, sans-serif; margin: 0; }
+            .letterhead h2 { font: bold 13pt/1.3 Arial, sans-serif; margin: 4px 0; }
+            .letterhead p { font: 10pt/1.4 Arial, sans-serif; margin: 2px 0; }
+            .title { margin: 0; text-align: center; text-decoration: underline; text-transform: uppercase; }
+            .number { margin: 2px 0 28px; text-align: center; }
+            .body-copy { margin: 0 0 14px; text-align: justify; }
+            table { border-collapse: collapse; margin: 14px 0 18px; width: 100%; }
+            td { padding: 2px 0; vertical-align: top; }
+            td:first-child { width: 34%; }
+            .signing { margin: 30px 0 0 auto; text-align: center; width: 42%; }
+            .signature-demo { border: 1px dashed #9a3412; margin: 10px auto 6px; padding: 4px; width: 220px; }
+            .signature-demo img { display: block; filter: grayscale(1); height: 100px; margin: auto; object-fit: contain; opacity: .7; width: 200px; }
+            @media print { .demo, .signature-demo { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+          </style>
+        </head>
+        <body>
+          <div class="demo">DOKUMEN DEMO — SIMULASI — BUKAN TANDA TANGAN RESMI</div>
+          <header class="letterhead">
+            <h1>PEMERINTAH KABUPATEN NUSANTARA</h1>
+            <h2>PEMERINTAH DESA NUSANTARA</h2>
+            <p>Jl. Raya Balai Desa No. 01, Desa Nusantara</p>
+          </header>
+          <h1 class="title">${escapeHtml(l.letter_categories?.name || "Surat Keterangan")}</h1>
+          <p class="number">Nomor: ${escapeHtml(l.letter_number || l.registration_number)}</p>
+          <p class="body-copy">Data pemohon pada simulasi surat ini adalah sebagai berikut:</p>
+          <table>
+            <tr><td>Nama Lengkap</td><td>: <strong>${escapeHtml(l.applicant_name)}</strong></td></tr>
+            <tr><td>NIK</td><td>: ${escapeHtml(l.applicant_nik)}</td></tr>
+            <tr><td>Alamat</td><td>: ${escapeHtml(l.applicant_address)}</td></tr>
+            <tr><td>Keperluan</td><td>: ${escapeHtml(l.purpose)}</td></tr>
+          </table>
+          <p class="body-copy">Tampilan ini hanya contoh tata letak untuk keperluan simulasi dan tidak berlaku sebagai surat resmi.</p>
+          <div class="signing">
+            <p>Desa Nusantara, ${escapeHtml(date)}</p>
+            <div class="signature-demo">
+              <img src="${window.location.origin}/images/ttd.png" alt="Gambar dummy untuk simulasi, bukan tanda tangan resmi">
+            </div>
+          </div>
+          <script>window.addEventListener("load", () => window.print(), { once: true });</script>
+        </body>
+      </html>
     `);
     w.document.close();
   };
@@ -168,7 +297,7 @@ export default function ManajemenSuratPage() {
           <button
             onClick={() => generatePdf(row.original)}
             className="p-1.5 rounded-lg border border-[#E5E7EB] hover:bg-slate-50 text-[#64748B]"
-            title="Cetak PDF"
+            title="Cetak Dokumen DEMO"
           >
             <Printer className="w-3.5 h-3.5" />
           </button>
@@ -184,7 +313,7 @@ export default function ManajemenSuratPage() {
           Manajemen Surat Online
         </h1>
         <p className="text-sm text-[#64748B]">
-          Verifikasi berkas, setujui pengajuan, dan terbitkan surat resmi desa.
+          Verifikasi berkas, proses pengajuan, dan tinjau dokumen cetak DEMO.
         </p>
       </div>
 
@@ -221,17 +350,26 @@ export default function ManajemenSuratPage() {
                 {selected.purpose}
               </p>
               {selected.letter_documents?.length > 0 && (
-                <p className="pt-1">
+                <div className="pt-1">
                   <span className="text-[#64748B]">Dokumen:</span>{" "}
-                  <a
-                    href={selected.letter_documents[0].file_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-[#2563EB] underline font-semibold"
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openAttachment(selected.letter_documents[0], selected)
+                    }
+                    disabled={openingDocumentId === selected.letter_documents[0].id}
+                    className="text-[#2563EB] underline font-semibold disabled:opacity-60"
                   >
-                    Lihat Berkas Lampiran
-                  </a>
-                </p>
+                    {openingDocumentId === selected.letter_documents[0].id ? (
+                      <span className="inline-flex items-center gap-1">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        Membuka berkas...
+                      </span>
+                    ) : (
+                      "Lihat Berkas Lampiran"
+                    )}
+                  </button>
+                </div>
               )}
             </div>
 
